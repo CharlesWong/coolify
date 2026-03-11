@@ -1403,15 +1403,21 @@ function applicationParser(Application $resource, int $pull_request_id = 0, ?int
         if ($depends_on->count() > 0) {
             $payload['depends_on'] = $depends_on;
         }
-        // Auto-inject .env file so Coolify environment variables are available inside containers
-        // This makes Applications behave consistently with manual .env file usage
+        // Security: preserve only user-defined env_file entries (if any).
+        // Do NOT inject a shared project-wide .env file here — doing so would expose every
+        // container's secrets to all other containers in the Compose project (#7655).
+        // All Coolify system variables (COOLIFY_*, SERVICE_URL_*, SERVICE_FQDN_*) and
+        // per-service runtime variables are already present in $payload['environment'] above,
+        // so a shared .env file is both redundant and a security hazard.
         $existingEnvFiles = data_get($service, 'env_file');
-        $envFiles = collect(is_null($existingEnvFiles) ? [] : (is_array($existingEnvFiles) ? $existingEnvFiles : [$existingEnvFiles]))
-            ->push('.env')
-            ->unique()
-            ->values();
-
-        $payload['env_file'] = $envFiles;
+        if (! is_null($existingEnvFiles)) {
+            $envFiles = collect(is_array($existingEnvFiles) ? $existingEnvFiles : [$existingEnvFiles])
+                ->filter()
+                ->values();
+            if ($envFiles->isNotEmpty()) {
+                $payload['env_file'] = $envFiles;
+            }
+        }
 
         // Inject commit-based image tag for services with build directive (for rollback support)
         // Only inject if service has build but no explicit image defined
@@ -2643,15 +2649,21 @@ function serviceParser(Service $resource): Collection
         if ($depends_on->count() > 0) {
             $payload['depends_on'] = $depends_on;
         }
-        // Auto-inject .env file so Coolify environment variables are available inside containers
-        // This makes Services behave consistently with Applications
+        // Security: preserve only user-defined env_file entries (if any).
+        // Do NOT inject a shared project-wide .env file here — doing so would expose every
+        // container's secrets to all other containers in the Compose project (#7655).
+        // All Coolify system variables (COOLIFY_*, SERVICE_URL_*, SERVICE_FQDN_*) and
+        // per-service runtime variables are already present in $payload['environment'] above,
+        // so a shared .env file is both redundant and a security hazard.
         $existingEnvFiles = data_get($service, 'env_file');
-        $envFiles = collect(is_null($existingEnvFiles) ? [] : (is_array($existingEnvFiles) ? $existingEnvFiles : [$existingEnvFiles]))
-            ->push('.env')
-            ->unique()
-            ->values();
-
-        $payload['env_file'] = $envFiles;
+        if (! is_null($existingEnvFiles)) {
+            $envFiles = collect(is_array($existingEnvFiles) ? $existingEnvFiles : [$existingEnvFiles])
+                ->filter()
+                ->values();
+            if ($envFiles->isNotEmpty()) {
+                $payload['env_file'] = $envFiles;
+            }
+        }
 
         $parsedServices->put($serviceName, $payload);
     }

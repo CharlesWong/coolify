@@ -634,14 +634,10 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
             }
         } else {
             $composeFile = $this->application->parse(pull_request_id: $this->pull_request_id, preview_id: data_get($this->preview, 'id'), commit: $this->commit);
-            // Always add .env file to services
-            $services = collect(data_get($composeFile, 'services', []));
-            $services = $services->map(function ($service, $name) {
-                $service['env_file'] = ['.env'];
-
-                return $service;
-            });
-            $composeFile['services'] = $services->toArray();
+            // Security: do NOT inject a shared .env file into every service — that would
+            // expose all containers' secrets to each other (#7655). Per-service environment
+            // variables are already resolved into the environment: block by the parser.
+            // User-defined env_file directives (if any) are preserved by the parser.
             if (empty($composeFile)) {
                 $this->application_deployment_queue->addLogEntry('Failed to parse docker-compose file.');
                 $this->fail('Failed to parse docker-compose file.');
@@ -1331,9 +1327,11 @@ class ApplicationDeploymentJob implements ShouldBeEncrypted, ShouldQueue
 
         // Handle empty environment variables
         if ($environment_variables->isEmpty()) {
-            // For Docker Compose and Docker Image, we need to create an empty .env file
-            // because we always reference it in the compose file
-            if ($this->build_pack === 'dockercompose' || $this->build_pack === 'dockerimage') {
+            // For Docker Image build pack, we need to create an empty .env file
+            // because generate_compose_file() references it via env_file: ['.env'].
+            // Note: 'dockercompose' no longer injects a shared .env into containers
+            // (see #7655 — per-container env isolation fix), so it no longer needs this.
+            if ($this->build_pack === 'dockerimage') {
                 $this->application_deployment_queue->addLogEntry('Creating empty .env file (no environment variables defined).');
 
                 // Create empty .env file
